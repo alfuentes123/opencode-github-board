@@ -1,0 +1,26 @@
+{
+  "name": "opencode-github-board",
+  "version": "1.0.0",
+  "type": "module",
+  "files": [
+    "src",
+    "gui"
+  ],
+  "scripts": {
+    "typecheck": "npm run typecheck:tsc && npm run typecheck:gui",
+    "typecheck:tsc": "tsc --noEmit",
+    "typecheck:gui": "tsc -p gui/tsconfig.json --noEmit"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./rpc": "./src/rpc.ts",
+    "./gui-experimental": "./gui/plugin.toml"
+  },
+  "dependencies": {
+    "@opencode/plugin": "^2.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
+}

@@ -1,0 +1,8 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "github-board"
+name = "GitHub Board"
+version = "1.0.0"
+contract = "1.23"
+entry = "init.ts"
+description = "Browse GitHub issues and pull requests and start new sessions from them"
+capabilities = ["server-rpc", "process"]
