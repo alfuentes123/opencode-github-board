@@ -522,8 +522,8 @@ export default plugin.defineWindow((ctx) => {
 
   ctx.AddSlot({
     id: "github-board-nav",
-    at: "sidebar.section",
-    order: 10,
+    at: "sidebar.footer",
+    order: Number.MAX_SAFE_INTEGER,
     render: (view, props) => {
       const version = `${changed.Version()}:${props.server ?? ""}:${props.directory ?? ""}`
       return view.Memo("github-board-nav", version, () =>
