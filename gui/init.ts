@@ -39,6 +39,14 @@ interface BoardData {
 const ISSUE_FIELDS = "number,title,state,url,labels,body,author,updatedAt,issueType"
 const PR_FIELDS = "number,title,state,url,labels,body,author,updatedAt,headRefName,baseRefName,isDraft"
 const BODY_LIMIT = 4000
+// Keep the overlay clear of OpenCode's docked sidebar (240 + 8), titlebar,
+// and Windows/Linux caption buttons (3 x 46 + spacing). The 80pt top inset
+// also clears the 72pt caption row at the minimum 50% zoom. The overlay API
+// does not expose these shell measurements directly.
+const OVERLAY_SIDEBAR_INSET = 248
+const OVERLAY_TITLEBAR_INSET = 80
+const OVERLAY_CAPTION_INSET = 144
+const OVERLAY_STACK_WIDTH = 1100
 
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message
@@ -440,7 +448,7 @@ export default plugin.defineWindow((ctx) => {
     )
   }
 
-  function renderColumn(view: View, kind: ItemKind, items: BoardItem[]): UiNode {
+  function renderColumn(view: View, kind: ItemKind, items: BoardItem[], fillHeight = true): UiNode {
     const title = kind === "issue" ? "Issues" : "PRs"
     const empty = kind === "issue" ? "No open issues found." : "No open pull requests found."
     const loading = boardLoading || projectsLoading
@@ -448,7 +456,7 @@ export default plugin.defineWindow((ctx) => {
 
     if (loading) {
       content.push(
-        ui.col({ grow: 1, center: true, gap: 12, pad: 20 }, [
+        ui.col({ grow: fillHeight ? 1 : undefined, center: true, gap: 12, pad: 20 }, [
           ui.loader({ size: 24 }),
           ui.text(kind === "issue" ? "Loading issues..." : "Loading pull requests...", {
             size: 13,
@@ -458,7 +466,7 @@ export default plugin.defineWindow((ctx) => {
       )
     } else if (items.length === 0) {
       content.push(
-        ui.col({ grow: 1, center: true, pad: 20 }, [
+        ui.col({ grow: fillHeight ? 1 : undefined, center: true, pad: 20 }, [
           ui.text(empty, { size: 14, color: "text-weak", textAlign: "center", wrap: true }),
         ]),
       )
@@ -466,12 +474,12 @@ export default plugin.defineWindow((ctx) => {
       for (const item of items) content.push(renderCard(view, item, kind))
     }
 
-    return ui.col({ grow: 1, h: "full", gap: 16, shrink: true }, [
+    return ui.col({ grow: fillHeight ? 1 : undefined, h: fillHeight ? "full" : undefined, gap: 16, shrink: true, w: "full" }, [
       ui.row({ justify: "center", align: "center", gap: 8, w: "full" }, [
         ui.text(title, { size: 20, weight: "semibold", color: "text-strong" }),
         ui.text(String(items.length), { size: 12, mono: true, color: "text-weak" }),
       ]),
-      ui.col({ scrollY: true, grow: 1, gap: 16, pr: 8, w: "full" }, content),
+      ui.col({ scrollY: fillHeight, grow: fillHeight ? 1 : undefined, gap: 16, pr: 8, w: "full" }, content),
     ])
   }
 
@@ -566,7 +574,9 @@ export default plugin.defineWindow((ctx) => {
     at: "window.overlay",
     order: 10,
     render: (view, props) => {
-      const version = `${changed.Version()}:${props.server ?? ""}:${props.directory ?? ""}:${props.width ?? 0}:${props.height ?? 0}`
+      const narrow = Layout.Narrow()
+      const stacked = narrow || (props.width ?? 0) < OVERLAY_STACK_WIDTH
+      const version = `${changed.Version()}:${props.server ?? ""}:${props.directory ?? ""}:${props.width ?? 0}:${props.height ?? 0}:${narrow}`
       return view.Memo("github-board-overlay", version, () => {
         if (!isOpen) return null
 
@@ -575,20 +585,20 @@ export default plugin.defineWindow((ctx) => {
           .filter((project) => canonicalPath(project).length > 0)
           .map((project) => ({ value: canonicalPath(project), label: projectLabel(project) }))
 
+        // Keep the actions below the project row so they never share the
+        // native caption buttons' corner, including when the UI is zoomed out.
         const header = ui.frame(
           {
-            direction: "row",
-            align: "center",
-            justify: "between",
-            gap: 20,
+            direction: "col",
+            gap: 8,
             px: 32,
-            py: 20,
+            py: 16,
             w: "full",
             border: "border-weak",
             borderSides: [0, 0, 1, 0],
           },
           [
-            ui.row({ align: "center", gap: 20, shrink: true }, [
+            ui.row({ align: "center", gap: 20, shrink: true, wrap: true, w: "full" }, [
               ui.text("GITHUB BOARD", {
                 size: 24,
                 weight: "bold",
@@ -604,6 +614,8 @@ export default plugin.defineWindow((ctx) => {
                 placeholder: "Select project...",
                 options,
                 w: 280,
+                shrink: true,
+                minW: 160,
                 disabled: projectsLoading,
                 onChange: view.Handler(async (event) => {
                   const directory = event.value
@@ -617,7 +629,7 @@ export default plugin.defineWindow((ctx) => {
                 }),
               }),
             ]),
-            ui.row({ align: "center", gap: 8 }, [
+            ui.row({ align: "center", justify: "end", gap: 8, wrap: true, w: "full" }, [
               ui.button({
                 key: "github-board-refresh",
                 icon: "refresh",
@@ -642,16 +654,26 @@ export default plugin.defineWindow((ctx) => {
 
         const content = error
           ? renderError(view, error)
-          : ui.row({ grow: 1, gap: 32, px: 40, py: 24, w: "full", shrink: true }, [
-              renderColumn(view, "issue", issues),
-              renderColumn(view, "pr", prs),
-            ])
+          : stacked
+            ? ui.col({ scrollY: true, grow: 1, gap: 16, px: 24, py: 24, w: "full", shrink: true, minH: 0 }, [
+                renderColumn(view, "issue", issues, false),
+                renderColumn(view, "pr", prs, false),
+              ])
+            : ui.row({ grow: 1, gap: 32, px: 40, py: 24, w: "full", shrink: true, minH: 0 }, [
+                renderColumn(view, "issue", issues),
+                renderColumn(view, "pr", prs),
+              ])
 
         return ui.frame(
           {
             key: "github-board-root",
-            w: "full",
-            h: "full",
+            direction: "col",
+            pin: {
+              left: narrow ? 0 : OVERLAY_SIDEBAR_INSET,
+              top: OVERLAY_TITLEBAR_INSET,
+              right: App.Platform === "windows" || App.Platform === "linux" ? OVERLAY_CAPTION_INSET : 16,
+              bottom: 8,
+            },
             fill: "bg-base",
             keys: ["Escape"],
             focusable: true,
