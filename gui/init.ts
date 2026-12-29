@@ -96,6 +96,8 @@ function normalizeProjects(input: Project[], windows: boolean): Project[] {
   const byPath = new Map<string, Project>()
 
   for (const project of input) {
+    if ((project.vcs ?? "").trim().toLowerCase() !== "git") continue
+
     const key = normalizePath(canonicalPath(project), windows)
     if (!key) continue
     const existing = byPath.get(key)
