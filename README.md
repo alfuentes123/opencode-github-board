@@ -18,9 +18,13 @@ The GUI uses the package's `github-board` server RPC when available. If that RPC
 
 - Access to the selected repository and its GitHub issues and pull requests.
 
-## Install locally
+## Install
 
-Add the absolute path to this plugin directory to `~/.config/opencode/opencode.json`:
+```sh
+opencode plugin add opencode-github-board
+```
+
+Or install locally by adding the absolute path to this plugin directory to `~/.config/opencode/opencode.json`:
 
 ```json
 {
