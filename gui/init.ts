@@ -214,6 +214,8 @@ export default plugin.defineWindow((ctx) => {
   let prs: PullRequest[] = []
   let boardLoading = false
   let boardError: string | null = null
+  let issueCreating = false
+  let issueError: string | null = null
   let requestSeq = 0
 
   function boardClosed() {
@@ -356,6 +358,7 @@ export default plugin.defineWindow((ctx) => {
     projects = []
     projectsLoading = true
     projectsError = null
+    issueError = null
     selectedDirectory = requestedDirectory
     issues = []
     prs = []
@@ -429,6 +432,43 @@ export default plugin.defineWindow((ctx) => {
       return
     }
     if (selectedDirectory) await loadBoard(selectedDirectory, currentServer)
+  }
+
+  async function createIssue(): Promise<void> {
+    const directory = selectedDirectory
+    if (!directory || issueCreating) return
+
+    issueCreating = true
+    issueError = null
+    changed.Fire()
+
+    try {
+      if (!Process) throw new Error("The GitHub CLI is unavailable.")
+      const output = await Process.RunAsync({
+        program: "gh",
+        args: ["repo", "view", "--json", "url", "--jq", ".url"],
+        cwd: directory,
+        timeout: 30,
+      })
+      if (!output.ok) {
+        const detail = output.error || output.stderr.trim() || (output.timedOut ? "Timed out" : "")
+        throw new Error(`gh repo view failed${detail ? `: ${detail}` : ""}`)
+      }
+
+      const repoUrl = /^(https?):\/\/((?:[A-Z\d.-]+|\[[\da-f:]+\])(?::\d+)?)(\/[A-Z\d._~!$&'()*+,;=:@%/-]*)?\/?$/i.exec(
+        output.stdout.trim(),
+      )
+      if (!repoUrl) {
+        throw new Error("GitHub CLI returned an invalid repository URL.")
+      }
+      const path = (repoUrl[3] ?? "").replace(/\/+$/, "")
+      System.OpenExternal(`${repoUrl[1]}://${repoUrl[2]}${path}/issues/new`)
+    } catch (error) {
+      if (selectedDirectory === directory) issueError = errorMessage(error)
+    } finally {
+      issueCreating = false
+      changed.Fire()
+    }
   }
 
   function startItem(item: BoardItem, kind: ItemKind) {
@@ -682,6 +722,7 @@ export default plugin.defineWindow((ctx) => {
                   const directory = event.value
                   if (!directory || directory === selectedDirectory) return
                   selectedDirectory = directory
+                  issueError = null
                   issues = []
                   prs = []
                   boardError = null
@@ -691,6 +732,15 @@ export default plugin.defineWindow((ctx) => {
               }),
             ]),
             ui.row({ align: "center", justify: "end", gap: 8, wrap: true, w: "full" }, [
+              ui.button({
+                key: "github-board-new-issue",
+                text: "New issue",
+                variant: "primary",
+                size: "normal",
+                loading: issueCreating,
+                disabled: !selectedDirectory || issueCreating,
+                onPress: view.Handler(async () => createIssue()),
+              }),
               ui.button({
                 key: "github-board-refresh",
                 icon: "refresh",
@@ -710,6 +760,9 @@ export default plugin.defineWindow((ctx) => {
                 onPress: view.Handler(() => closeBoard()),
               }),
             ]),
+            issueError
+              ? ui.text(issueError, { size: 12, color: "status-danger", wrap: true, w: "full" })
+              : null,
           ],
         )
 
