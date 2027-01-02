@@ -1,6 +1,6 @@
 # GitHub Board for OpenCode
 
-<img width="2878" height="1726" alt="image" src="https://github.com/user-attachments/assets/019b24bc-f7fd-42f9-af3b-d74971e5a894" />
+<img width="2878" height="1722" alt="image" src="https://github.com/user-attachments/assets/842ca930-5be5-41c6-b134-94712feebf59" />
 
 
 GitHub Board adds a **Github board** item to the OpenCode V2 Desktop sidebar. Its floating, resizable window lists open issues and pull requests for a selected project, opens them on GitHub, and starts a new session draft with a prepared prompt. **Start only fills the draft composer; it never submits the prompt.**
@@ -18,9 +18,13 @@ The GUI uses the package's `github-board` server RPC when available. If that RPC
 
 - Access to the selected repository and its GitHub issues and pull requests.
 
-## Install locally
+## Install
 
-Add the absolute path to this plugin directory to `~/.config/opencode/opencode.json`:
+```sh
+opencode plugin add opencode-github-board
+```
+
+Or install locally by adding the absolute path to this plugin directory to `~/.config/opencode/opencode.json`:
 
 ```json
 {
