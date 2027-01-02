@@ -1,6 +1,6 @@
 # GitHub Board for OpenCode
 
-<img width="2878" height="1726" alt="image" src="https://github.com/user-attachments/assets/019b24bc-f7fd-42f9-af3b-d74971e5a894" />
+<img width="2878" height="1722" alt="image" src="https://github.com/user-attachments/assets/842ca930-5be5-41c6-b134-94712feebf59" />
 
 
 GitHub Board adds a **Github board** item to the OpenCode V2 Desktop sidebar. Its floating, resizable window lists open issues and pull requests for a selected project, opens them on GitHub, and starts a new session draft with a prepared prompt. **Start only fills the draft composer; it never submits the prompt.**
