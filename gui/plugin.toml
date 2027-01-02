@@ -4,5 +4,6 @@ name = "GitHub Board"
 version = "1.0.0"
 contract = "1.23"
 entry = "init.ts"
+os = ["windows", "macos", "linux"]
 description = "Browse GitHub issues and pull requests and start new sessions from them"
-capabilities = ["server-rpc", "process"]
+capabilities = ["server-rpc", "process", "windows"]

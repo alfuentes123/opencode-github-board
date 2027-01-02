@@ -39,14 +39,14 @@ interface BoardData {
 const ISSUE_FIELDS = "number,title,state,url,labels,body,author,updatedAt,issueType"
 const PR_FIELDS = "number,title,state,url,labels,body,author,updatedAt,headRefName,baseRefName,isDraft"
 const BODY_LIMIT = 4000
-// Keep the overlay clear of OpenCode's docked sidebar (240 + 8), titlebar,
-// and Windows/Linux caption buttons (3 x 46 + spacing). The 80pt top inset
-// also clears the 72pt caption row at the minimum 50% zoom. The overlay API
-// does not expose these shell measurements directly.
-const OVERLAY_SIDEBAR_INSET = 248
-const OVERLAY_TITLEBAR_INSET = 80
-const OVERLAY_CAPTION_INSET = 144
-const OVERLAY_STACK_WIDTH = 1100
+const BOARD_WINDOW_ID = "board"
+const BOARD_WINDOW_WIDTH = 1100
+const BOARD_WINDOW_HEIGHT = 720
+const BOARD_WINDOW_MIN_WIDTH = 480
+const BOARD_WINDOW_MIN_HEIGHT = 360
+const BOARD_STACK_WIDTH = 1100
+// Total space reserved around the content for display edges and native chrome.
+const BOARD_WINDOW_MARGIN = 80
 
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message
@@ -192,6 +192,7 @@ export default plugin.defineWindow((ctx) => {
   const Layout = ctx.GetService("Layout")
   const System = ctx.GetService("System")
   const App = ctx.GetService("App")
+  const Windows = ctx.GetService("Windows")
 
   let Process: ProcessService | null = null
   try {
@@ -203,6 +204,7 @@ export default plugin.defineWindow((ctx) => {
   const changed = ctx.CreateSignal()
 
   let isOpen = false
+  let expectedCloseCount = 0
   let projects: Project[] = []
   let projectsLoading = false
   let projectsError: string | null = null
@@ -214,13 +216,75 @@ export default plugin.defineWindow((ctx) => {
   let boardError: string | null = null
   let requestSeq = 0
 
-  function closeBoard() {
+  function boardClosed() {
     if (!isOpen) return
     isOpen = false
     requestSeq += 1
     projectsLoading = false
     boardLoading = false
     changed.Fire()
+  }
+
+  function closeBoard() {
+    if (!isOpen) return
+    expectedCloseCount += 1
+    boardClosed()
+    Windows.Close(BOARD_WINDOW_ID)
+  }
+
+  function windowClosed() {
+    // A reopen can be queued before the previous window's onClose fires.
+    // Only an unexpected OS close should tear down the current board state.
+    if (expectedCloseCount > 0) {
+      expectedCloseCount -= 1
+      return
+    }
+    boardClosed()
+  }
+
+  function openBoardWindow() {
+    const parent = Windows.ParentBounds()
+    const displays = Windows.Displays()
+    const primary = displays.find((candidate) => candidate.primary) ?? displays[0]
+    const display = displays.find((candidate) => {
+      if (!parent) return false
+      const centerX = parent.x + parent.width / 2
+      const centerY = parent.y + parent.height / 2
+      return (
+        centerX >= candidate.x &&
+        centerX < candidate.x + candidate.width &&
+        centerY >= candidate.y &&
+        centerY < candidate.y + candidate.height
+      )
+    }) ?? primary
+
+    // Display and parent bounds are physical pixels, but Open expects logical points.
+    // Windows/X11 use the primary scale; macOS uses the target display's scale.
+    const requestedScale = (App.Platform === "macos" ? display?.scale : primary?.scale) ?? parent?.scale ?? 1
+    const scale = Number.isFinite(requestedScale) && requestedScale > 0 ? requestedScale : 1
+    const bounds = display
+      ? {
+          x: display.workX / scale,
+          y: display.workY / scale,
+          width: display.workWidth / scale,
+          height: display.workHeight / scale,
+        }
+      : parent
+        ? { x: parent.x / scale, y: parent.y / scale, width: parent.width / scale, height: parent.height / scale }
+        : null
+    const width = bounds
+      ? Math.max(BOARD_WINDOW_MIN_WIDTH, Math.min(BOARD_WINDOW_WIDTH, bounds.width - BOARD_WINDOW_MARGIN))
+      : BOARD_WINDOW_WIDTH
+    const height = bounds
+      ? Math.max(BOARD_WINDOW_MIN_HEIGHT, Math.min(BOARD_WINDOW_HEIGHT, bounds.height - BOARD_WINDOW_MARGIN))
+      : BOARD_WINDOW_HEIGHT
+
+    Windows.Open(BOARD_WINDOW_ID, {
+      width,
+      height,
+      x: bounds ? Math.round(bounds.x + (bounds.width - width) / 2) : undefined,
+      y: bounds ? Math.round(bounds.y + (bounds.height - height) / 2) : undefined,
+    })
   }
 
   async function loadBoardWithGh(directory: string, service: ProcessService): Promise<BoardData> {
@@ -346,13 +410,13 @@ export default plugin.defineWindow((ctx) => {
     currentServer = props.server ?? route.server
     isOpen = true
     changed.Fire()
+    openBoardWindow()
     await loadProjects(props.directory ?? route.directory ?? "", currentServer)
   }
 
   async function retry(): Promise<void> {
     if (projectsError) {
-      const route = App.Route()
-      await loadProjects(selectedDirectory || route.directory || "", currentServer ?? route.server)
+      await loadProjects(selectedDirectory, currentServer)
       return
     }
     if (selectedDirectory) await loadBoard(selectedDirectory, currentServer)
@@ -526,10 +590,6 @@ export default plugin.defineWindow((ctx) => {
     ])
   }
 
-  App.RouteChanged.Connect(() => {
-    if (isOpen) closeBoard()
-  })
-
   ctx.AddSlot({
     id: "github-board-nav",
     at: "sidebar.footer",
@@ -569,15 +629,17 @@ export default plugin.defineWindow((ctx) => {
     },
   })
 
-  ctx.AddSlot({
-    id: "github-board-overlay",
-    at: "window.overlay",
-    order: 10,
+  ctx.AddWindow({
+    id: BOARD_WINDOW_ID,
+    title: "GitHub Board",
+    width: BOARD_WINDOW_WIDTH,
+    height: BOARD_WINDOW_HEIGHT,
+    minWidth: BOARD_WINDOW_MIN_WIDTH,
+    minHeight: BOARD_WINDOW_MIN_HEIGHT,
     render: (view, props) => {
-      const narrow = Layout.Narrow()
-      const stacked = narrow || (props.width ?? 0) < OVERLAY_STACK_WIDTH
-      const version = `${changed.Version()}:${props.server ?? ""}:${props.directory ?? ""}:${props.width ?? 0}:${props.height ?? 0}:${narrow}`
-      return view.Memo("github-board-overlay", version, () => {
+      const stacked = props.width < BOARD_STACK_WIDTH
+      const version = `${changed.Version()}:${props.width}:${props.height}`
+      return view.Memo("github-board-window", version, () => {
         if (!isOpen) return null
 
         const error = projectsError || boardError
@@ -585,8 +647,7 @@ export default plugin.defineWindow((ctx) => {
           .filter((project) => canonicalPath(project).length > 0)
           .map((project) => ({ value: canonicalPath(project), label: projectLabel(project) }))
 
-        // Keep the actions below the project row so they never share the
-        // native caption buttons' corner, including when the UI is zoomed out.
+        // Keep the actions on their own row so they remain usable at narrow widths.
         const header = ui.frame(
           {
             direction: "col",
@@ -668,16 +729,11 @@ export default plugin.defineWindow((ctx) => {
           {
             key: "github-board-root",
             direction: "col",
-            pin: {
-              left: narrow ? 0 : OVERLAY_SIDEBAR_INSET,
-              top: OVERLAY_TITLEBAR_INSET,
-              right: App.Platform === "windows" || App.Platform === "linux" ? OVERLAY_CAPTION_INSET : 16,
-              bottom: 8,
-            },
+            w: "full",
+            h: "full",
             fill: "bg-base",
             keys: ["Escape"],
             focusable: true,
-            focusReturn: "github-board-nav-button",
             role: "region",
             label: "GitHub Board",
             onKey: view.Handler((event) => {
@@ -688,5 +744,6 @@ export default plugin.defineWindow((ctx) => {
         )
       })
     },
+    onClose: windowClosed,
   })
 })
