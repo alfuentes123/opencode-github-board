@@ -443,24 +443,26 @@ export default plugin.defineWindow((ctx) => {
     changed.Fire()
 
     try {
-      if (!Process) throw new Error("The GitHub CLI is unavailable.")
-      const output = await Process.RunAsync({
-        program: "gh",
-        args: ["repo", "view", "--json", "url", "--jq", ".url"],
-        cwd: directory,
-        timeout: 30,
-      })
-      if (!output.ok) {
-        const detail = output.error || output.stderr.trim() || (output.timedOut ? "Timed out" : "")
-        throw new Error(`gh repo view failed${detail ? `: ${detail}` : ""}`)
-      }
+      const response = await Server.RpcAsync<unknown>(
+        "github-board",
+        "getRepositoryUrl",
+        { directory },
+        { server: currentServer, directory },
+      )
+      if (!response.ok) throw responseError(response, "GitHub repository lookup failed")
+
+      const responseRecord = asRecord(response.json)
+      const outputRecord = asRecord(responseRecord?.output) ?? responseRecord
+      const url = outputRecord?.url
+      if (typeof url !== "string") throw new Error("GitHub CLI returned an invalid repository URL.")
 
       const repoUrl = /^(https?):\/\/((?:[A-Z\d.-]+|\[[\da-f:]+\])(?::\d+)?)(\/[A-Z\d._~!$&'()*+,;=:@%/-]*)?\/?$/i.exec(
-        output.stdout.trim(),
+        url.trim(),
       )
       if (!repoUrl) {
         throw new Error("GitHub CLI returned an invalid repository URL.")
       }
+      if (selectedDirectory !== directory) return
       const path = (repoUrl[3] ?? "").replace(/\/+$/, "")
       System.OpenExternal(`${repoUrl[1]}://${repoUrl[2]}${path}/issues/new`)
     } catch (error) {

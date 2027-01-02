@@ -37,6 +37,10 @@ export interface ListBoardOutput {
   prs: BoardPr[];
 }
 
+export interface GetRepositoryUrlInput {
+  directory: string;
+}
+
 export const GitHubBoardRpc = Rpc.define({
   id: "github-board",
   methods: {
@@ -124,6 +128,34 @@ export const GitHubBoardRpc = Rpc.define({
           },
         },
         required: ["issues", "prs"],
+        additionalProperties: false,
+      },
+      errors: {
+        gh_error: {
+          type: "object",
+          properties: {
+            message: { type: "string" },
+          },
+          required: ["message"],
+          additionalProperties: false,
+        },
+      },
+    },
+    getRepositoryUrl: {
+      input: {
+        type: "object",
+        properties: {
+          directory: { type: "string" },
+        },
+        required: ["directory"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          url: { type: "string" },
+        },
+        required: ["url"],
         additionalProperties: false,
       },
       errors: {

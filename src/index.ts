@@ -5,6 +5,7 @@ import {
   GitHubBoardRpc,
   type BoardIssue,
   type BoardPr,
+  type GetRepositoryUrlInput,
   type ListBoardInput,
   type ListBoardOutput,
 } from "./rpc.ts";
@@ -142,6 +143,21 @@ export default Plugin.define({
             prs: rawPrs.map(normalizePr),
           };
           return output;
+        } catch (error) {
+          const message = errorMessage(error);
+          return context.error("gh_error", message, { message });
+        }
+      },
+      async getRepositoryUrl(input, context) {
+        const { directory } = input as GetRepositoryUrlInput;
+
+        try {
+          const repository = await runGh<{ url: string }>(
+            ["repo", "view", "--json", "url"],
+            directory,
+            context.signal,
+          );
+          return { url: repository.url };
         } catch (error) {
           const message = errorMessage(error);
           return context.error("gh_error", message, { message });
