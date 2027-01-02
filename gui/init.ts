@@ -39,6 +39,14 @@ interface BoardData {
 const ISSUE_FIELDS = "number,title,state,url,labels,body,author,updatedAt,issueType"
 const PR_FIELDS = "number,title,state,url,labels,body,author,updatedAt,headRefName,baseRefName,isDraft"
 const BODY_LIMIT = 4000
+const BOARD_WINDOW_ID = "board"
+const BOARD_WINDOW_WIDTH = 1100
+const BOARD_WINDOW_HEIGHT = 720
+const BOARD_WINDOW_MIN_WIDTH = 480
+const BOARD_WINDOW_MIN_HEIGHT = 360
+const BOARD_STACK_WIDTH = 1100
+// Total space reserved around the content for display edges and native chrome.
+const BOARD_WINDOW_MARGIN = 80
 
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message
@@ -184,6 +192,7 @@ export default plugin.defineWindow((ctx) => {
   const Layout = ctx.GetService("Layout")
   const System = ctx.GetService("System")
   const App = ctx.GetService("App")
+  const Windows = ctx.GetService("Windows")
 
   let Process: ProcessService | null = null
   try {
@@ -195,6 +204,7 @@ export default plugin.defineWindow((ctx) => {
   const changed = ctx.CreateSignal()
 
   let isOpen = false
+  let expectedCloseCount = 0
   let projects: Project[] = []
   let projectsLoading = false
   let projectsError: string | null = null
@@ -206,13 +216,75 @@ export default plugin.defineWindow((ctx) => {
   let boardError: string | null = null
   let requestSeq = 0
 
-  function closeBoard() {
+  function boardClosed() {
     if (!isOpen) return
     isOpen = false
     requestSeq += 1
     projectsLoading = false
     boardLoading = false
     changed.Fire()
+  }
+
+  function closeBoard() {
+    if (!isOpen) return
+    expectedCloseCount += 1
+    boardClosed()
+    Windows.Close(BOARD_WINDOW_ID)
+  }
+
+  function windowClosed() {
+    // A reopen can be queued before the previous window's onClose fires.
+    // Only an unexpected OS close should tear down the current board state.
+    if (expectedCloseCount > 0) {
+      expectedCloseCount -= 1
+      return
+    }
+    boardClosed()
+  }
+
+  function openBoardWindow() {
+    const parent = Windows.ParentBounds()
+    const displays = Windows.Displays()
+    const primary = displays.find((candidate) => candidate.primary) ?? displays[0]
+    const display = displays.find((candidate) => {
+      if (!parent) return false
+      const centerX = parent.x + parent.width / 2
+      const centerY = parent.y + parent.height / 2
+      return (
+        centerX >= candidate.x &&
+        centerX < candidate.x + candidate.width &&
+        centerY >= candidate.y &&
+        centerY < candidate.y + candidate.height
+      )
+    }) ?? primary
+
+    // Display and parent bounds are physical pixels, but Open expects logical points.
+    // Windows/X11 use the primary scale; macOS uses the target display's scale.
+    const requestedScale = (App.Platform === "macos" ? display?.scale : primary?.scale) ?? parent?.scale ?? 1
+    const scale = Number.isFinite(requestedScale) && requestedScale > 0 ? requestedScale : 1
+    const bounds = display
+      ? {
+          x: display.workX / scale,
+          y: display.workY / scale,
+          width: display.workWidth / scale,
+          height: display.workHeight / scale,
+        }
+      : parent
+        ? { x: parent.x / scale, y: parent.y / scale, width: parent.width / scale, height: parent.height / scale }
+        : null
+    const width = bounds
+      ? Math.max(BOARD_WINDOW_MIN_WIDTH, Math.min(BOARD_WINDOW_WIDTH, bounds.width - BOARD_WINDOW_MARGIN))
+      : BOARD_WINDOW_WIDTH
+    const height = bounds
+      ? Math.max(BOARD_WINDOW_MIN_HEIGHT, Math.min(BOARD_WINDOW_HEIGHT, bounds.height - BOARD_WINDOW_MARGIN))
+      : BOARD_WINDOW_HEIGHT
+
+    Windows.Open(BOARD_WINDOW_ID, {
+      width,
+      height,
+      x: bounds ? Math.round(bounds.x + (bounds.width - width) / 2) : undefined,
+      y: bounds ? Math.round(bounds.y + (bounds.height - height) / 2) : undefined,
+    })
   }
 
   async function loadBoardWithGh(directory: string, service: ProcessService): Promise<BoardData> {
@@ -338,13 +410,13 @@ export default plugin.defineWindow((ctx) => {
     currentServer = props.server ?? route.server
     isOpen = true
     changed.Fire()
+    openBoardWindow()
     await loadProjects(props.directory ?? route.directory ?? "", currentServer)
   }
 
   async function retry(): Promise<void> {
     if (projectsError) {
-      const route = App.Route()
-      await loadProjects(selectedDirectory || route.directory || "", currentServer ?? route.server)
+      await loadProjects(selectedDirectory, currentServer)
       return
     }
     if (selectedDirectory) await loadBoard(selectedDirectory, currentServer)
@@ -440,7 +512,7 @@ export default plugin.defineWindow((ctx) => {
     )
   }
 
-  function renderColumn(view: View, kind: ItemKind, items: BoardItem[]): UiNode {
+  function renderColumn(view: View, kind: ItemKind, items: BoardItem[], fillHeight = true): UiNode {
     const title = kind === "issue" ? "Issues" : "PRs"
     const empty = kind === "issue" ? "No open issues found." : "No open pull requests found."
     const loading = boardLoading || projectsLoading
@@ -448,7 +520,7 @@ export default plugin.defineWindow((ctx) => {
 
     if (loading) {
       content.push(
-        ui.col({ grow: 1, center: true, gap: 12, pad: 20 }, [
+        ui.col({ grow: fillHeight ? 1 : undefined, center: true, gap: 12, pad: 20 }, [
           ui.loader({ size: 24 }),
           ui.text(kind === "issue" ? "Loading issues..." : "Loading pull requests...", {
             size: 13,
@@ -458,7 +530,7 @@ export default plugin.defineWindow((ctx) => {
       )
     } else if (items.length === 0) {
       content.push(
-        ui.col({ grow: 1, center: true, pad: 20 }, [
+        ui.col({ grow: fillHeight ? 1 : undefined, center: true, pad: 20 }, [
           ui.text(empty, { size: 14, color: "text-weak", textAlign: "center", wrap: true }),
         ]),
       )
@@ -466,12 +538,12 @@ export default plugin.defineWindow((ctx) => {
       for (const item of items) content.push(renderCard(view, item, kind))
     }
 
-    return ui.col({ grow: 1, h: "full", gap: 16, shrink: true }, [
+    return ui.col({ grow: fillHeight ? 1 : undefined, h: fillHeight ? "full" : undefined, gap: 16, shrink: true, w: "full" }, [
       ui.row({ justify: "center", align: "center", gap: 8, w: "full" }, [
         ui.text(title, { size: 20, weight: "semibold", color: "text-strong" }),
         ui.text(String(items.length), { size: 12, mono: true, color: "text-weak" }),
       ]),
-      ui.col({ scrollY: true, grow: 1, gap: 16, pr: 8, w: "full" }, content),
+      ui.col({ scrollY: fillHeight, grow: fillHeight ? 1 : undefined, gap: 16, pr: 8, w: "full" }, content),
     ])
   }
 
@@ -518,10 +590,6 @@ export default plugin.defineWindow((ctx) => {
     ])
   }
 
-  App.RouteChanged.Connect(() => {
-    if (isOpen) closeBoard()
-  })
-
   ctx.AddSlot({
     id: "github-board-nav",
     at: "sidebar.footer",
@@ -561,13 +629,17 @@ export default plugin.defineWindow((ctx) => {
     },
   })
 
-  ctx.AddSlot({
-    id: "github-board-overlay",
-    at: "window.overlay",
-    order: 10,
+  ctx.AddWindow({
+    id: BOARD_WINDOW_ID,
+    title: "GitHub Board",
+    width: BOARD_WINDOW_WIDTH,
+    height: BOARD_WINDOW_HEIGHT,
+    minWidth: BOARD_WINDOW_MIN_WIDTH,
+    minHeight: BOARD_WINDOW_MIN_HEIGHT,
     render: (view, props) => {
-      const version = `${changed.Version()}:${props.server ?? ""}:${props.directory ?? ""}:${props.width ?? 0}:${props.height ?? 0}`
-      return view.Memo("github-board-overlay", version, () => {
+      const stacked = props.width < BOARD_STACK_WIDTH
+      const version = `${changed.Version()}:${props.width}:${props.height}`
+      return view.Memo("github-board-window", version, () => {
         if (!isOpen) return null
 
         const error = projectsError || boardError
@@ -575,20 +647,19 @@ export default plugin.defineWindow((ctx) => {
           .filter((project) => canonicalPath(project).length > 0)
           .map((project) => ({ value: canonicalPath(project), label: projectLabel(project) }))
 
+        // Keep the actions on their own row so they remain usable at narrow widths.
         const header = ui.frame(
           {
-            direction: "row",
-            align: "center",
-            justify: "between",
-            gap: 20,
+            direction: "col",
+            gap: 8,
             px: 32,
-            py: 20,
+            py: 16,
             w: "full",
             border: "border-weak",
             borderSides: [0, 0, 1, 0],
           },
           [
-            ui.row({ align: "center", gap: 20, shrink: true }, [
+            ui.row({ align: "center", gap: 20, shrink: true, wrap: true, w: "full" }, [
               ui.text("GITHUB BOARD", {
                 size: 24,
                 weight: "bold",
@@ -604,6 +675,8 @@ export default plugin.defineWindow((ctx) => {
                 placeholder: "Select project...",
                 options,
                 w: 280,
+                shrink: true,
+                minW: 160,
                 disabled: projectsLoading,
                 onChange: view.Handler(async (event) => {
                   const directory = event.value
@@ -617,7 +690,7 @@ export default plugin.defineWindow((ctx) => {
                 }),
               }),
             ]),
-            ui.row({ align: "center", gap: 8 }, [
+            ui.row({ align: "center", justify: "end", gap: 8, wrap: true, w: "full" }, [
               ui.button({
                 key: "github-board-refresh",
                 icon: "refresh",
@@ -642,20 +715,25 @@ export default plugin.defineWindow((ctx) => {
 
         const content = error
           ? renderError(view, error)
-          : ui.row({ grow: 1, gap: 32, px: 40, py: 24, w: "full", shrink: true }, [
-              renderColumn(view, "issue", issues),
-              renderColumn(view, "pr", prs),
-            ])
+          : stacked
+            ? ui.col({ scrollY: true, grow: 1, gap: 16, px: 24, py: 24, w: "full", shrink: true, minH: 0 }, [
+                renderColumn(view, "issue", issues, false),
+                renderColumn(view, "pr", prs, false),
+              ])
+            : ui.row({ grow: 1, gap: 32, px: 40, py: 24, w: "full", shrink: true, minH: 0 }, [
+                renderColumn(view, "issue", issues),
+                renderColumn(view, "pr", prs),
+              ])
 
         return ui.frame(
           {
             key: "github-board-root",
+            direction: "col",
             w: "full",
             h: "full",
             fill: "bg-base",
             keys: ["Escape"],
             focusable: true,
-            focusReturn: "github-board-nav-button",
             role: "region",
             label: "GitHub Board",
             onKey: view.Handler((event) => {
@@ -666,5 +744,6 @@ export default plugin.defineWindow((ctx) => {
         )
       })
     },
+    onClose: windowClosed,
   })
 })
